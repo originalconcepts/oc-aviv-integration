@@ -119,9 +119,30 @@ class OC_Aviv_Pos_Admin {
 	}
 
 	private static function render_api_tab( array $settings ): void {
-		$statuses = wc_get_order_statuses();
+		$statuses     = wc_get_order_statuses();
+		$orders_sync  = $settings['orders_sync_enabled'] ?? 'yes';
 		?>
+		<?php if ( 'yes' !== $orders_sync ) : ?>
+			<div class="notice notice-warning inline" style="margin:12px 0;">
+				<p>
+					<strong><?php esc_html_e( 'סנכרון ההזמנות כבוי.', 'oc-aviv-pos' ); ?></strong>
+					<?php esc_html_e( 'הזמנות אינן נשלחות ל-Aviv POS, ועדכונים שחוזרים מ-Aviv POS אינם מטופלים.', 'oc-aviv-pos' ); ?>
+				</p>
+			</div>
+		<?php endif; ?>
 		<table class="form-table">
+			<tr>
+				<th scope="row"><label for="orders_sync_enabled"><?php esc_html_e( 'הפעל סנכרון הזמנות', 'oc-aviv-pos' ); ?></label></th>
+				<td>
+					<label>
+						<input type="checkbox" name="settings[orders_sync_enabled]" id="orders_sync_enabled" value="yes" <?php checked( $orders_sync, 'yes' ); ?> />
+						<?php esc_html_e( 'סנכרן הזמנות מול Aviv POS', 'oc-aviv-pos' ); ?>
+					</label>
+					<p class="description">
+						<?php esc_html_e( 'מתג ראשי לשני הכיוונים. כשהוא כבוי: הזמנות אינן נשלחות ל-Aviv POS, וגם עדכונים שחוזרים מ-Aviv POS (עדכון פריטים, חיוב הכרטיס וסגירת ההזמנה) אינם מטופלים. שאר ההגדרות בלשונית זו אינן פעילות כשהוא כבוי.', 'oc-aviv-pos' ); ?>
+					</p>
+				</td>
+			</tr>
 			<tr>
 				<th scope="row"><label for="vendor_id"><?php esc_html_e( 'Vendor ID', 'oc-aviv-pos' ); ?></label></th>
 				<td>
@@ -356,9 +377,12 @@ class OC_Aviv_Pos_Admin {
 		if ( array_key_exists( 'trigger_statuses', $data ) ) {
 			$sanitized['trigger_statuses'] = array_values( array_filter( array_map( 'sanitize_text_field', $data['trigger_statuses'] ?? [] ) ) );
 		}
-		// "Send same SKU" checkbox + value live on the API tab; only persist when that tab is submitted.
+		// The order-sync master switch and the "send same SKU" checkbox live on the API tab.
+		// An unchecked checkbox is not submitted at all, so key off a field that tab always
+		// posts (vendor_id) to tell "unchecked" apart from "this tab was not submitted".
 		if ( array_key_exists( 'vendor_id', $data ) ) {
-			$sanitized['same_sku_enabled'] = ! empty( $data['same_sku_enabled'] ) ? 'yes' : 'no';
+			$sanitized['orders_sync_enabled'] = ! empty( $data['orders_sync_enabled'] ) ? 'yes' : 'no';
+			$sanitized['same_sku_enabled']    = ! empty( $data['same_sku_enabled'] ) ? 'yes' : 'no';
 		}
 		if ( array_key_exists( 'same_sku_value', $data ) ) {
 			$sanitized['same_sku_value'] = sanitize_text_field( $data['same_sku_value'] );
@@ -467,6 +491,9 @@ class OC_Aviv_Pos_Admin {
 
 	public static function get_settings(): array {
 		$defaults = [
+			// Defaults to 'yes' so a site that already syncs keeps syncing after the update
+			// that introduced this switch.
+			'orders_sync_enabled' => 'yes',
 			'vendor_id'          => '',
 			'account_id'         => '',
 			'base_url'           => 'http://test.aviv-pos.co.il/api/avivrd',
@@ -489,6 +516,21 @@ class OC_Aviv_Pos_Admin {
 		$saved = get_option( OC_AVIV_POS_OPTION_KEY, [] );
 
 		return wp_parse_args( $saved, $defaults );
+	}
+
+	/**
+	 * Whether order syncing with Aviv POS is switched on.
+	 *
+	 * Master switch for both directions: pushing orders to Aviv and accepting Aviv's
+	 * callbacks. Defaults to enabled so an existing install is unaffected by the update
+	 * that added the setting.
+	 *
+	 * @return bool
+	 */
+	public static function orders_sync_enabled(): bool {
+		$settings = self::get_settings();
+
+		return ( $settings['orders_sync_enabled'] ?? 'yes' ) === 'yes';
 	}
 
 	/**

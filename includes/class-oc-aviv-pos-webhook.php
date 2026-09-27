@@ -108,6 +108,36 @@ class OC_Aviv_Pos_Webhook {
 		$logger = wc_get_logger();
 		$logger->info( 'Aviv POS Webhook received: ' . wp_json_encode( $data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE ), [ 'source' => 'oc-aviv-pos-webhook' ] );
 
+		// Master switch (Settings -> API tab). Off means we accept nothing from Aviv: no item
+		// rebuild, no Cardcom capture, no status change. The request was logged just above so
+		// the attempt stays visible, and Aviv is told plainly why it was refused rather than
+		// being handed a silent 200 that looks like the update was applied.
+		if ( ! OC_Aviv_Pos_Admin::orders_sync_enabled() ) {
+			$logger->warning( 'Aviv POS Webhook: refused - order sync is switched off in the plugin settings', [ 'source' => 'oc-aviv-pos-webhook' ] );
+
+			$disabled_response = [
+				'error'         => (int) 1,
+				'errorMsg'      => (string) 'Order sync is disabled on the store',
+				'shareToken'    => (string) sanitize_text_field( (string) ( $data['shareToken'] ?? '' ) ),
+				'amount'        => (int) 0,
+				'proofToken'    => (string) '',
+				'checkoutPayment' => [
+					'checkoutType' => (string) 'CASH',
+				],
+			];
+
+			self::log_webhook_call( array_merge( $data, [ '_error' => 'Order sync disabled' ] ), $disabled_response );
+
+			if ( $request instanceof WP_REST_Request ) {
+				return new WP_REST_Response( $disabled_response, 503 );
+			}
+
+			header( 'Content-Type: application/json' );
+			http_response_code( 503 );
+			echo wp_json_encode( $disabled_response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+			exit;
+		}
+
 		// Prepare response data (will be set later)
 		$response_data = null;
 

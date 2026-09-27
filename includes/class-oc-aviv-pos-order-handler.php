@@ -21,6 +21,11 @@ class OC_Aviv_Pos_Order_Handler {
 			return;
 		}
 
+		// Master switch (Settings -> API tab). Off means nothing goes out to Aviv POS.
+		if ( ! OC_Aviv_Pos_Admin::orders_sync_enabled() ) {
+			return;
+		}
+
 		$settings = OC_Aviv_Pos_Admin::get_settings();
 
 		if ( empty( $settings['vendor_id'] ) || empty( $settings['account_id'] ) ) {
