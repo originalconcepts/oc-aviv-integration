@@ -121,6 +121,14 @@ class OC_Aviv_Pos_Products_Importer {
 		// Variable-product parents whose variations we touched; re-synced after the loop.
 		$parents_to_sync = [];
 
+		// Aviv exports its entire POS catalogue, so the overwhelming majority of rows have no
+		// product on this site by design (346 of ~19,000 match, and every site SKU is covered).
+		// Logging each non-match wrote ~3 MB of warnings per run and buried real problems, so
+		// log a sample only. The total still goes in the summary line below, and the first 50
+		// are kept in last-import.json for the admin screen.
+		$not_found_logged     = 0;
+		$not_found_log_sample = 25;
+
 		foreach ( $data as $row_index => $row ) {
 			$barcode = $row['barcode'] ?? '';
 			$price   = $row['price'] ?? null;
@@ -142,7 +150,10 @@ class OC_Aviv_Pos_Products_Importer {
 					'stock'   => $stock,
 					'row'     => $row_index + 2,
 				];
-				$logger->warning( sprintf( 'Product with barcode %s not found (row %d)', $barcode, $row_index + 2 ), $ctx );
+				if ( $not_found_logged < $not_found_log_sample ) {
+					$logger->warning( sprintf( 'Product with barcode %s not found (row %d)', $barcode, $row_index + 2 ), $ctx );
+					$not_found_logged++;
+				}
 				continue;
 			}
 
@@ -155,7 +166,10 @@ class OC_Aviv_Pos_Products_Importer {
 					'stock'   => $stock,
 					'row'     => $row_index + 2,
 				];
-				$logger->warning( sprintf( 'Product ID %d not found (barcode: %s, row %d)', $product_id, $barcode, $row_index + 2 ), $ctx );
+				if ( $not_found_logged < $not_found_log_sample ) {
+					$logger->warning( sprintf( 'Product ID %d not found (barcode: %s, row %d)', $product_id, $barcode, $row_index + 2 ), $ctx );
+					$not_found_logged++;
+				}
 				continue;
 			}
 
@@ -260,6 +274,17 @@ class OC_Aviv_Pos_Products_Importer {
 				WC_Product_Variable::sync( $parent_id );
 			}
 			wc_delete_product_transients( $parent_id );
+		}
+
+		if ( $results['not_found'] > $not_found_logged ) {
+			$logger->info(
+				sprintf(
+					'%d further rows had no matching product (expected: Aviv sends its full catalogue). Per-row logging stopped after %d.',
+					$results['not_found'] - $not_found_logged,
+					$not_found_logged
+				),
+				$ctx
+			);
 		}
 
 		$elapsed_time = round( microtime( true ) - $start_time, 2 );
@@ -440,14 +465,22 @@ class OC_Aviv_Pos_Products_Importer {
 		// Remove BOM if present
 		$string = str_replace( "\xEF\xBB\xBF", '', $string );
 
-		// Try to detect encoding
-		$encoding = mb_detect_encoding( $string, [ 'UTF-8', 'Windows-1255', 'ISO-8859-8' ], true );
-
-		if ( $encoding && $encoding !== 'UTF-8' ) {
-			$string = mb_convert_encoding( $string, 'UTF-8', $encoding );
+		// Already valid UTF-8, which every plain ASCII row is. This is the normal case: Aviv's
+		// data rows are barcode,price,stock,date with no Hebrew in them at all.
+		if ( mb_check_encoding( $string, 'UTF-8' ) ) {
+			return $string;
 		}
 
-		return $string;
+		// Not UTF-8, so treat it as the single-byte Hebrew encoding Aviv exports. mbstring on
+		// this host does not list Windows-1255 at all, and ISO-8859-8 carries the same Hebrew
+		// letter range, so it is the usable equivalent.
+		//
+		// Do NOT hand those names to mb_detect_encoding(): it only detects multi-byte
+		// encodings and raises "Illegal argument" for every other name it is given. That fired
+		// once per row — ~19,000 warnings per run — and buried the cron log.
+		$converted = mb_convert_encoding( $string, 'UTF-8', 'ISO-8859-8' );
+
+		return is_string( $converted ) ? $converted : $string;
 	}
 
 	/**
